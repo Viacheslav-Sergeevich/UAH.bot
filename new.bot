@@ -1,0 +1,112 @@
+import telebot
+from telebot import types
+import random
+import string
+import requests
+
+TOKEN = "YOUR_TOKEN_HERE"
+bot = telebot.TeleBot(TOKEN)
+
+# 1. Функция генерации пароля
+def generate_password(length=12):
+    characters = string.ascii_letters + string.digits + "!@#$%"
+    return "".join(random.choice(characters) for _ in range(length))
+
+# 2. Вспомогательная функция: берем свежие курсы из API
+def fetch_rates():
+    url = "https://open.er-api.com/v6/latest/USD"
+    response = requests.get(url, timeout=5)
+    response.raise_for_status()
+    data = response.json()
+    return data["rates"]
+
+# 3. Формируем текст с курсом валют (исправлен баг с UAH!)
+def get_currency_rates():
+    try:
+        rates = fetch_rates()
+        uah = rates["UAH"]
+        eur = rates["EUR"]
+        eur_to_uah = uah / eur  # Считаем курс евро к гривне через доллар
+        
+        return (
+            f"📊 *Актуальный курс валют:*\n\n"
+            f"🇺🇸 1 USD = *{uah:.2f} UAH*\n"
+            f"🇪🇺 1 EUR = *{eur_to_uah:.2f} UAH*\n"
+            f"🇪🇺 1 USD = *{eur:.2f} EUR*\n\n"
+            f"💡 _Подсказка: напиши мне любую сумму в гривнах (например, 1500), и я переведу её в доллары и евро!_"
+        )
+    except Exception:
+        return "⚠️ Не удалось получить курс валют. Попробуйте позже."
+
+# 4. Новая функция: конвертер суммы из гривны
+def convert_uah(amount):
+    try:
+        rates = fetch_rates()
+        uah = rates["UAH"]
+        eur = rates["EUR"]
+        eur_to_uah = uah / eur
+        
+        in_usd = amount / uah
+        in_eur = amount / eur_to_uah
+        
+        return (
+            f"💱 *Конвертация {amount:.2f} UAH:*\n\n"
+            f"🇺🇸 *{in_usd:.2f} USD*\n"
+            f"🇪🇺 *{in_eur:.2f} EUR*"
+        )
+    except Exception:
+        return "⚠️ Ошибка при расчете курса. Попробуйте позже."
+
+# 5. Клавиатура с 4 кнопками
+def main_keyboard():
+    markup = types.ReplyKeyboardMarkup(resize_keyboard=True)
+    btn1 = types.KeyboardButton("🔐 Простой (8)")
+    btn2 = types.KeyboardButton("🛡 Надёжный (12)")
+    btn3 = types.KeyboardButton("🔥 Супер (16)")
+    btn4 = types.KeyboardButton("💱 Курс валют")
+    markup.add(btn1, btn2, btn3)
+    markup.add(btn4)
+    return markup
+
+@bot.message_handler(commands=["start"])
+def send_welcome(message):
+    bot.send_message(
+        message.chat.id,
+        "Привет! Выбери действие на кнопках ниже или просто напиши сумму в гривнах для конвертации 👇",
+        reply_markup=main_keyboard()
+    )
+
+@bot.message_handler(func=lambda message: True)
+def handle_buttons(message):
+    text = message.text.strip()
+    
+    if "Простой" in text:
+        pwd = generate_password(8)
+        # Обратные кавычки `` делают пароль копируемым по тапу!
+        bot.send_message(message.chat.id, f"Твой пароль (нажми, чтобы скопировать):\n`{pwd}`", parse_mode="Markdown")
+        
+    elif "Надёжный" in text:
+        pwd = generate_password(12)
+        bot.send_message(message.chat.id, f"Твой пароль (нажми, чтобы скопировать):\n`{pwd}`", parse_mode="Markdown")
+        
+    elif "Супер" in text:
+        pwd = generate_password(16)
+        bot.send_message(message.chat.id, f"Твой пароль (нажми, чтобы скопировать):\n`{pwd}`", parse_mode="Markdown")
+        
+    elif "Курс валют" in text:
+        bot.send_message(message.chat.id, "⏳ Загружаю свежие курсы...")
+        rates_text = get_currency_rates()
+        bot.send_message(message.chat.id, rates_text, parse_mode="Markdown")
+        
+    # Проверяем, не прислал ли пользователь число (заменяем запятую на точку для дробных чисел)
+    elif text.replace(",", ".").replace(".", "", 1).isdigit():
+        amount = float(text.replace(",", "."))
+        bot.send_message(message.chat.id, "⏳ Считаю...")
+        result = convert_uah(amount)
+        bot.send_message(message.chat.id, result, parse_mode="Markdown")
+        
+    else:
+        bot.send_message(message.chat.id, "Нажми на одну из кнопок ниже или введи число для расчета 👇", reply_markup=main_keyboard())
+
+print("Бот с конвертером запущен!")
+bot.infinity_polling(timeout=10, long_polling_timeout=5)
